@@ -1,0 +1,6 @@
+{
+  "name": "Medical Store Manager",
+  "description": "Single retail medical store public disclosure website and mobile-first digital pharmacy inventory management system for Uttar Pradesh, India.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
