@@ -8,6 +8,7 @@ import {
   savePharmacist,
   deletePharmacist,
   uploadPublicImage,
+  deletePublicImageByUrl,
 } from '../services/pharmacy.service.js';
 import {
   fetchPublicationHistory,
@@ -206,6 +207,18 @@ export function renderProfileView(container, { onProfileUpdated }) {
           </div>
           <div class="field" style="grid-column:1/-1;">
             <label for="ph-photo">Pharmacist Photograph (Public Storage)</label>
+            ${(() => {
+              const safePhPhoto = sanitizeUrl(existing?.photo_url, ['http:', 'https:']);
+              return safePhPhoto
+                ? `<div style="display:flex;align-items:center;gap:12px;margin-bottom:6px;">
+                     <img src="${escapeHtml(safePhPhoto)}" alt="Current pharmacist photo" style="width:64px;height:64px;border-radius:10px;object-fit:cover;border:1px solid var(--border);" referrerpolicy="no-referrer" />
+                     <label class="checkbox-row" style="min-height:auto;font-size:13px;color:var(--red-600);cursor:pointer;">
+                       <input id="ph-remove-photo" type="checkbox" />
+                       <span>Remove current photo</span>
+                     </label>
+                   </div>`
+                : '';
+            })()}
             <input id="ph-photo" type="file" accept="image/*" capture="user" />
           </div>
           <div class="checkbox-row" style="grid-column:1/-1;">
@@ -227,10 +240,15 @@ export function renderProfileView(container, { onProfileUpdated }) {
           e.preventDefault();
           const fd = new FormData(e.target);
           const photoFile = modal.querySelector('#ph-photo').files?.[0] || null;
+          const removePhoto = Boolean(modal.querySelector('#ph-remove-photo')?.checked);
           modal.querySelector('#ph-save').disabled = true;
           try {
             let photoUrl = existing?.photo_url || null;
-            if (photoFile) {
+            if (removePhoto && !photoFile) {
+              await deletePublicImageByUrl(photoUrl);
+              photoUrl = null;
+            } else if (photoFile) {
+              if (photoUrl) await deletePublicImageByUrl(photoUrl);
               photoUrl = await uploadPublicImage(photoFile, 'pharmacists');
             }
             await savePharmacist({
@@ -326,11 +344,45 @@ export function renderProfileView(container, { onProfileUpdated }) {
           <div class="field">
             <label for="sp-logo">Upload Store Logo</label>
             <input id="sp-logo" type="file" accept="image/*" />
+            ${(() => {
+              const safeLogo = sanitizeUrl(p?.logo_url, ['http:', 'https:']);
+              return safeLogo
+                ? `<div style="display:flex;align-items:center;gap:12px;margin-top:8px;">
+                     <img src="${escapeHtml(safeLogo)}" alt="Current store logo" style="width:64px;height:64px;border-radius:10px;object-fit:contain;border:1px solid var(--border);background:#fff;padding:4px;" referrerpolicy="no-referrer" />
+                     <button type="button" class="btn btn-secondary btn-sm" style="color:var(--red-600);" id="sp-remove-logo">${icon('trash', 14)} <span>Remove Logo</span></button>
+                   </div>`
+                : '';
+            })()}
           </div>
           <div class="field">
             <label for="sp-photo">Add Storefront Photograph</label>
             <input id="sp-photo" type="file" accept="image/*" capture="environment" />
           </div>
+          ${(() => {
+            const safePhotos = Array.isArray(p?.store_photo_urls)
+              ? p.store_photo_urls.map((u, idx) => ({ url: sanitizeUrl(u, ['http:', 'https:']), raw: u, idx })).filter((x) => x.url)
+              : [];
+            if (!safePhotos.length) return '';
+            return `
+              <div class="field" style="grid-column:1/-1;">
+                <label>Uploaded Storefront Photographs (${safePhotos.length})</label>
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:4px;">
+                  ${safePhotos
+                    .map(
+                      (item) => `
+                        <div style="border:1px solid var(--border);border-radius:12px;overflow:hidden;background:#fff;display:flex;flex-direction:column;">
+                          <img src="${escapeHtml(item.url)}" alt="Store photo ${item.idx + 1}" style="width:100%;aspect-ratio:4/3;object-fit:cover;" referrerpolicy="no-referrer" />
+                          <button type="button" class="btn btn-ghost btn-sm" style="color:var(--red-600);border-top:1px solid var(--border);border-radius:0;width:100%;" data-remove-store-photo="${item.idx}">
+                            ${icon('trash', 14)} <span>Delete</span>
+                          </button>
+                        </div>
+                      `
+                    )
+                    .join('')}
+                </div>
+              </div>
+            `;
+          })()}
           <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:10px;padding-top:8px;">
             <button type="submit" class="btn btn-primary" id="sp-save">Save Pharmacy Profile</button>
           </div>
@@ -533,6 +585,46 @@ export function renderProfileView(container, { onProfileUpdated }) {
         showToast(err.message || 'Could not save profile.', 'error');
         saveBtn.disabled = false;
       }
+    });
+
+    container.querySelector('#sp-remove-logo')?.addEventListener('click', async (e) => {
+      if (!state.profile) return;
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const oldUrl = state.profile.logo_url;
+        const saved = await savePharmacyProfile({ ...state.profile, logo_url: null });
+        await deletePublicImageByUrl(oldUrl);
+        state.profile = saved;
+        if (typeof onProfileUpdated === 'function') onProfileUpdated(saved);
+        showToast('Store logo removed.', 'success');
+        draw();
+      } catch (err) {
+        showToast(err.message || 'Could not remove logo.', 'error');
+        btn.disabled = false;
+      }
+    });
+
+    container.querySelectorAll('[data-remove-store-photo]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!state.profile) return;
+        const idx = Number(btn.getAttribute('data-remove-store-photo'));
+        const current = Array.isArray(state.profile.store_photo_urls) ? [...state.profile.store_photo_urls] : [];
+        if (idx < 0 || idx >= current.length) return;
+        btn.disabled = true;
+        try {
+          const [removedUrl] = current.splice(idx, 1);
+          const saved = await savePharmacyProfile({ ...state.profile, store_photo_urls: current });
+          await deletePublicImageByUrl(removedUrl);
+          state.profile = saved;
+          if (typeof onProfileUpdated === 'function') onProfileUpdated(saved);
+          showToast('Store photo deleted.', 'success');
+          draw();
+        } catch (err) {
+          showToast(err.message || 'Could not delete photo.', 'error');
+          btn.disabled = false;
+        }
+      });
     });
 
     container.querySelector('#add-lic-btn')?.addEventListener('click', () => openLicenseModal(null));

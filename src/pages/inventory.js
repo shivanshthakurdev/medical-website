@@ -12,6 +12,7 @@ import {
   DRUG_SCHEDULES,
   saveMedicine,
   setMedicineArchived,
+  deleteMedicinePermanently,
 } from '../services/medicine.service.js';
 import { fetchSuppliers } from '../services/purchase.service.js';
 import {
@@ -641,6 +642,7 @@ export function renderInventoryView(container, initialOpts = {}) {
                           <button type="button" class="btn btn-secondary btn-sm" data-toggle-batches="${m.id}">${isOpen ? 'Hide Batches' : `Batches (${m.batches.length})`}</button>
                           <button type="button" class="btn btn-ghost btn-sm" data-edit-med="${m.id}" aria-label="Edit ${escapeHtml(m.medicine_name)}">${icon('edit', 15)}</button>
                           <button type="button" class="btn btn-ghost btn-sm" data-history-med="${m.id}" aria-label="History">${icon('history', 15)}</button>
+                          <button type="button" class="btn btn-ghost btn-sm" style="color:var(--red-600);" data-archive-med="${m.id}" aria-label="Remove ${escapeHtml(m.medicine_name)} from stock" title="Remove from stock">${icon('trash', 15)}</button>
                         </div>
                       </div>
 
@@ -842,15 +844,72 @@ export function renderInventoryView(container, initialOpts = {}) {
     });
 
     container.querySelectorAll('[data-archive-med]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => {
         const medId = btn.getAttribute('data-archive-med');
-        try {
-          await setMedicineArchived(medId, true);
-          showToast('Medicine archived (history preserved).', 'success');
-          await load();
-        } catch (err) {
-          showToast(err.message || 'Could not archive medicine.', 'error');
-        }
+        const med = state.medicines.find((m) => m.id === medId);
+        if (!med) return;
+        const hasBatches = (med.batches || []).length > 0;
+
+        openModal({
+          title: `Remove "${med.medicine_name}" from Stock`,
+          bodyHtml: `
+            <p style="font-size:14px;color:var(--ink-secondary);line-height:1.55;">
+              Choose how to remove <strong>${escapeHtml(med.medicine_name)}</strong>.
+              ${
+                hasBatches
+                  ? 'Because this medicine has saved batch history, <strong>Remove from Stock</strong> will hide it from your inventory and immediately update the public customer website while keeping past records intact.'
+                  : 'This medicine has no saved batches yet, so you can either hide it or delete it permanently.'
+              }
+            </p>
+          `,
+          footerHtml: `
+            <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+            ${
+              !hasBatches
+                ? `<button type="button" class="btn btn-danger" id="confirm-perm-delete">Delete Permanently</button>`
+                : ''
+            }
+            <button type="button" class="btn btn-primary" id="confirm-archive-med">Remove from Stock</button>
+          `,
+          onMount: (modal) => {
+            modal.querySelector('#confirm-archive-med')?.addEventListener('click', async (e) => {
+              const actionBtn = e.currentTarget;
+              actionBtn.disabled = true;
+              actionBtn.textContent = 'Removing…';
+              try {
+                await setMedicineArchived(medId, true);
+                try {
+                  await publishWeeklyStock(`Removed ${med.medicine_name} from public stock`);
+                } catch {
+                  // Non-fatal: owner can still click Publish Stock manually
+                }
+                closeModal();
+                showToast('Medicine removed from stock and public website updated.', 'success');
+                await load();
+              } catch (err) {
+                showToast(err.message || 'Could not remove medicine.', 'error');
+                actionBtn.disabled = false;
+                actionBtn.textContent = 'Remove from Stock';
+              }
+            });
+
+            modal.querySelector('#confirm-perm-delete')?.addEventListener('click', async (e) => {
+              const actionBtn = e.currentTarget;
+              actionBtn.disabled = true;
+              actionBtn.textContent = 'Deleting…';
+              try {
+                await deleteMedicinePermanently(medId);
+                closeModal();
+                showToast('Medicine deleted permanently.', 'success');
+                await load();
+              } catch (err) {
+                showToast(err.message || 'Could not delete medicine.', 'error');
+                actionBtn.disabled = false;
+                actionBtn.textContent = 'Delete Permanently';
+              }
+            });
+          },
+        });
       });
     });
   }

@@ -215,3 +215,15 @@ export async function uploadPublicImage(file, folder = 'store') {
   const { data } = client.storage.from('pharmacy-public').getPublicUrl(path);
   return data.publicUrl;
 }
+
+export async function deletePublicImageByUrl(url) {
+  if (!url) return;
+  const marker = '/object/public/pharmacy-public/';
+  const idx = String(url).indexOf(marker);
+  if (idx === -1) return;
+  const objectPath = decodeURIComponent(String(url).slice(idx + marker.length).split('?')[0]);
+  if (!objectPath || objectPath.includes('..') || objectPath.startsWith('/')) return;
+  const client = requireSupabase();
+  // Best-effort storage cleanup; profile update still proceeds if file was already removed
+  await client.storage.from('pharmacy-public').remove([objectPath]).catch(() => {});
+}

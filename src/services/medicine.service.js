@@ -104,7 +104,26 @@ export async function setMedicineArchived(id, isArchived) {
   const client = requireSupabase();
   const { error } = await client
     .from('medicine_catalog')
-    .update({ is_archived: Boolean(isArchived) })
+    .update({
+      is_archived: Boolean(isArchived),
+      public_visible: isArchived ? false : true,
+    })
     .eq('id', id);
   if (error) throw error;
+}
+
+export async function deleteMedicinePermanently(id) {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('medicine_catalog')
+    .delete()
+    .eq('id', id);
+  if (error) {
+    if (error.code === '23503') {
+      throw new Error(
+        'This medicine has saved batch, purchase, or stock history records so it cannot be permanently erased. Use "Remove from Stock" instead to hide it safely.'
+      );
+    }
+    throw error;
+  }
 }
